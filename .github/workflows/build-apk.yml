@@ -1,0 +1,90 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - 'android/**'
+      - '.github/workflows/**'
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter 3.50.2
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+
+      # The launcher PNGs are not committed to the repo (binary files), so
+      # generate the SIMBA brand icon (gold circle with an "S" on charcoal)
+      # for every Android density before the build, otherwise aapt fails
+      # on the missing @mipmap/ic_launcher resource.
+      - name: Generate launcher icons
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - <<'EOF'
+          from PIL import Image, ImageDraw, ImageFont
+
+          GOLD = (245, 166, 35, 255)      # SimbaColors.gold
+          CHARCOAL = (20, 17, 13, 255)    # SimbaColors.background
+          FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+          sizes = {
+              "mdpi": 48,
+              "hdpi": 72,
+              "xhdpi": 96,
+              "xxhdpi": 144,
+              "xxxhdpi": 192,
+          }
+
+          for density, size in sizes.items():
+              img = Image.new("RGBA", (size, size), CHARCOAL)
+              draw = ImageDraw.Draw(img)
+              # Gold circle, ~78% of the icon size, centred.
+              margin = size * 0.11
+              draw.ellipse([margin, margin, size - margin, size - margin], fill=GOLD)
+              # Bold "S" in charcoal, centred in the circle.
+              font = ImageFont.truetype(FONT_PATH, int(size * 0.52))
+              bbox = draw.textbbox((0, 0), "S", font=font)
+              w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+              draw.text(((size - w) / 2 - bbox[0], (size - h) / 2 - bbox[1]),
+                        "S", font=font, fill=CHARCOAL)
+              out = f"android/app/src/main/res/mipmap-{density}/ic_launcher.png"
+              img.save(out)
+              print(f"wrote {out} ({size}x{size})")
+          EOF
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze (non-blocking)
+        run: flutter analyze
+        continue-on-error: true
+
+      - name: Build release APK
+        # No keystore is configured: android/app/build.gradle.kts signs the
+        # release build with the debug key, so the APK installs fine for
+        # testing without any signing setup.
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: simba-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
