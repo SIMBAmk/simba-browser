@@ -1,15 +1,19 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../models/browser_container.dart';
 import '../models/browser_tab.dart';
+import '../services/ad_blocker.dart';
 import '../services/url_helper.dart';
 import '../state/browser_state.dart';
 import '../theme.dart';
 import '../widgets/address_bar.dart';
 import '../widgets/container_bar.dart';
+import '../widgets/container_pill.dart';
 
 /// الشاشة الرئيسية للمتصفح: حاويات + تبويبات + شريط عنوان + WebView.
 ///
@@ -60,6 +64,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (request) {
+            // مانع الإعلانات: منع التنقلات لمواقع إعلانات معروفة.
+            // هادا يمنع غير التنقلات (روابط/تحويلات) — ما يقدرش يمنع
+            // موارد فرعية داخل صفحة (شوف README).
+            if (_state.shouldBlockNavigation(request.url)) {
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
           onPageStarted: (url) {
             _loadedUrl[tab.id] = url;
             _state.updateTabUrl(tab.id, url);
@@ -72,7 +85,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 ? displayTitleForUrl(url)
                 : title;
             _state.updateTabTitle(tab.id, displayTitle);
-            _state.addHistory(displayTitle, url);
+            _state.addHistory(displayTitle, url, isPrivate: tab.isPrivate);
+            if (_state.adBlockEnabled) {
+              // فلتر تجميلي (أفضل جهد): إخفاء حاويات إعلانات شائعة.
+              try {
+                await controller.runJavaScript(
+                  AdBlocker.cosmeticFilterScript,
+                );
+              } catch (_) {
+                // بعض الصفحات ترفض الحقن — ما يأثرش على التصفح.
+              }
+            }
           },
           onUrlChange: (change) {
             final url = change.url;
@@ -103,6 +126,25 @@ class _BrowserScreenState extends State<BrowserScreen> {
   // ---------- تنقل ----------
 
   void _goTo(String input) {
+    if (kIsWeb) {
+      // نسخة الويب ما عندهاش WebView أصلاً: webview_flutter بلا
+      // تنفيذية ويب، وloadRequest يرمي UnimplementedError — فالرابط
+      // يفتح في تبويب جديد في متصفح المستخدم، والتبويب يبقى في
+      // الصفحة الرئيسية. في أندرويد يبقى السلوك القديم (WebView
+      // داخل التطبيق).
+      final url = resolveInput(input);
+      unawaited(
+        launchUrl(
+          Uri.parse(url),
+          mode: LaunchMode.externalApplication,
+          // لازم _blank صراحة: بلا اسم نافذة، بعض المتصفحات تفتح
+          // الرابط في نفس التبويب بدل تبويب جديد.
+          webOnlyWindowName: '_blank',
+        ),
+      );
+      _addressFocusNode.unfocus();
+      return;
+    }
     _state.navigateActiveTab(input);
     _addressFocusNode.unfocus();
   }
@@ -196,24 +238,36 @@ class _BrowserScreenState extends State<BrowserScreen> {
               PopupMenuButton<String>(
                 tooltip: 'خيارات',
                 onSelected: _onMenuSelected,
-                itemBuilder: (context) => const [
-                  PopupMenuItem(
+                itemBuilder: (context) => [
+                  CheckedPopupMenuItem(
+                    value: 'adblock',
+                    checked: _state.adBlockEnabled,
+                    child: Text(
+                      'مانع الإعلانات'
+                      '${_state.blockedAdsCount > 0 ? ' — حُجب: ${_state.blockedAdsCount}' : ''}',
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'private_tab',
+                    child: Text('تبويب خاص جديد'),
+                  ),
+                  const PopupMenuItem(
                     value: 'containers',
                     child: Text('إدارة الحاويات'),
                   ),
-                  PopupMenuItem(
+                  const PopupMenuItem(
                     value: 'bookmarks',
                     child: Text('المفضلة'),
                   ),
-                  PopupMenuItem(
+                  const PopupMenuItem(
                     value: 'history',
                     child: Text('السجل'),
                   ),
-                  PopupMenuItem(
+                  const PopupMenuItem(
                     value: 'clear',
                     child: Text('مسح بيانات التصفح'),
                   ),
-                  PopupMenuItem(
+                  const PopupMenuItem(
                     value: 'about',
                     child: Text('عن التطبيق'),
                   ),
@@ -291,6 +345,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            if (tab.isPrivate)
+                              const Padding(
+                                padding: EdgeInsetsDirectional.only(end: 4),
+                                child: Icon(
+                                  Icons.visibility_off,
+                                  size: 14,
+                                  color: SimbaColors.gold,
+                                ),
+                              ),
                             Flexible(
                               child: Text(
                                 tab.title,
@@ -304,10 +367,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                               ),
                             ),
                             InkWell(
-                              onTap: () {
-                                _dropController(tab.id);
-                                _state.closeTab(tab.id);
-                              },
+                              onTap: () => _closeTab(tab),
                               child: const Padding(
                                 padding: EdgeInsets.all(4),
                                 child: Icon(Icons.close, size: 15),
@@ -329,6 +389,27 @@ class _BrowserScreenState extends State<BrowserScreen> {
         ],
       ),
     );
+  }
+
+  /// غلق تبويب. إذا كان آخر تبويب خاص، الكوكيز تتمسح (أندرويد
+  /// فقط — في الويب ما كاين WebView أصلاً، فما كاين والو يتمسح).
+  /// ملاحظة صادقة: الكوكيز مشتركة لكل التطبيق، فالمسح يمسح حتى
+  /// كوكيز التبويبات العادية — هادي حدود المنصة، مش عزل حقيقي.
+  Future<void> _closeTab(BrowserTab tab) async {
+    final wasPrivate = tab.isPrivate;
+    _dropController(tab.id);
+    _state.closeTab(tab.id);
+    if (wasPrivate && !_state.hasPrivateTabs && !kIsWeb) {
+      try {
+        await WebViewCookieManager().clearCookies();
+      } catch (_) {}
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('تسكر آخر تبويب خاص — تم مسح الكوكيز'),
+        ),
+      );
+    }
   }
 
   Widget _buildBottomToolbar(bool isBookmarked) {
@@ -383,6 +464,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Widget _buildHomeView() {
     final container = _state.activeContainer;
+    final isPrivate = _state.activeTab?.isPrivate ?? false;
     const quickLinks = <(String, String)>[
       ('Google', 'https://www.google.com'),
       ('YouTube', 'https://www.youtube.com'),
@@ -393,6 +475,35 @@ class _BrowserScreenState extends State<BrowserScreen> {
     return ListView(
       padding: const EdgeInsets.all(24),
       children: [
+        if (isPrivate)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: SimbaColors.gold.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: SimbaColors.gold.withValues(alpha: 0.4),
+              ),
+            ),
+            child: const Row(
+              children: [
+                Icon(
+                  Icons.visibility_off,
+                  color: SimbaColors.gold,
+                ),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'أنت في الوضع الخاص — هاد التبويب ما يتسجلش في '
+                    'السجل، ويتحذف كي يتسكر، والكوكيز تتمسح كي يتسكر '
+                    'آخر تبويب خاص. بصح الكوكيز مشتركة مع التبويبات '
+                    'العادية في أندرويد — حدود المنصة.',
+                    style: TextStyle(fontSize: 13),
+                  ),
+                ),
+              ],
+            ),
+          ),
         const SizedBox(height: 24),
         const Center(
           child: Text(
@@ -407,12 +518,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
         ),
         const SizedBox(height: 8),
         Center(
-          child: Chip(
-            avatar: CircleAvatar(
-              backgroundColor: container.color,
-              radius: 7,
-            ),
-            label: Text('الحاوية: ${container.name}'),
+          child: ContainerPill(
+            name: 'الحاوية: ${container.name}',
+            color: container.color,
+            selected: true,
           ),
         ),
         const SizedBox(height: 24),
@@ -466,6 +575,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   void _onMenuSelected(String value) {
     switch (value) {
+      case 'adblock':
+        // في الويب الزر يبان بصح ما يأثرش (ما كاين WebView أصلاً).
+        unawaited(_state.setAdBlockEnabled(!_state.adBlockEnabled));
+      case 'private_tab':
+        _state.newTab(isPrivate: true);
       case 'containers':
         _showContainersSheet();
       case 'bookmarks':
@@ -842,10 +956,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
           'SIMBA — متصفح بحاويات على طريقة فايرفوكس.\n\n'
           '• تبويبات، شريط عنوان، مفضلة وسجل.\n'
           '• حاويات (حتى 8) تعزل التبويبات والسجل والمفضلة.\n'
+          '• مانع إعلانات: يمنع التنقلات لمواقع إعلانات معروفة '
+          'ويخفي حاويات إعلانات شائعة — بصح ما يقدرش يمنع سكربتات '
+          'وصور الإعلانات داخل صفحة (حدود webview_flutter).\n'
+          '• الوضع الخاص: تبويب خاص ما يتسجلش في السجل، وما يترجعش '
+          'بعد إعادة التشغيل، والكوكيز تتمسح كي يتسكر آخر تبويب '
+          'خاص — بصح الكوكيز مشتركة مع التبويبات العادية في '
+          'أندرويد، فالمسح يمسح الكل.\n'
           '• تسجيل الدخول (الكوكيز) يتشارك بين الحاويات في أندرويد — '
           'حدود منصة WebView.\n'
           '• بلا تبديل هوية، بلا إخفاء بصمة، بلا تظاهر بجهاز آخر.\n\n'
-          'الإصدار 1.0.0',
+          'الإصدار 1.0.6',
         ),
         actions: [
           TextButton(

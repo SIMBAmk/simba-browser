@@ -16,6 +16,8 @@ abstract class BrowserStorage {
   Future<void> saveBookmarks(List<Bookmark> bookmarks);
   Future<List<HistoryEntry>?> loadHistory();
   Future<void> saveHistory(List<HistoryEntry> history);
+  Future<bool?> loadAdBlockEnabled();
+  Future<void> saveAdBlockEnabled(bool value);
 }
 
 /// التخزين الحقيقي على الجهاز باستعمال SharedPreferences.
@@ -23,6 +25,7 @@ class SharedPrefsBrowserStorage implements BrowserStorage {
   static const _containersKey = 'simba_containers';
   static const _bookmarksKey = 'simba_bookmarks';
   static const _historyKey = 'simba_history';
+  static const _adBlockKey = 'simba_adblock_enabled';
 
   @override
   Future<List<BrowserContainer>?> loadContainers() async {
@@ -76,5 +79,17 @@ class SharedPrefsBrowserStorage implements BrowserStorage {
     final prefs = await SharedPreferences.getInstance();
     final raw = jsonEncode(history.map((h) => h.toJson()).toList());
     await prefs.setString(_historyKey, raw);
+  }
+
+  @override
+  Future<bool?> loadAdBlockEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_adBlockKey);
+  }
+
+  @override
+  Future<void> saveAdBlockEnabled(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_adBlockKey, value);
   }
 }

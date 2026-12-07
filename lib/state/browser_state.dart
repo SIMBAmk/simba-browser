@@ -6,6 +6,7 @@ import '../models/bookmark.dart';
 import '../models/browser_container.dart';
 import '../models/browser_tab.dart';
 import '../models/history_entry.dart';
+import '../services/ad_blocker.dart';
 import '../services/storage_service.dart';
 import '../services/url_helper.dart';
 
@@ -35,6 +36,28 @@ class BrowserState extends ChangeNotifier {
   List<Bookmark> bookmarks = <Bookmark>[];
   List<HistoryEntry> history = <HistoryEntry>[];
 
+  /// مانع الإعلانات (مفعّل افتراضياً) + عداد التنقلات المحظورة
+  /// في هاد الجلسة (ما يتحفظش — العداد يتصفّر كي يتسكر التطبيق).
+  final AdBlocker adBlocker = AdBlocker();
+
+  bool get adBlockEnabled => adBlocker.enabled;
+  int get blockedAdsCount => adBlocker.blockedCount;
+
+  Future<void> setAdBlockEnabled(bool value) async {
+    adBlocker.setEnabled(value);
+    unawaited(storage.saveAdBlockEnabled(value));
+    notifyListeners();
+  }
+
+  /// هل نمنع هاد التنقل لأنه إعلانات؟ يزيد العداد إذا منع.
+  bool shouldBlockNavigation(String url) {
+    final blocked = adBlocker.shouldBlockNavigation(url);
+    if (blocked) notifyListeners();
+    return blocked;
+  }
+
+  bool get hasPrivateTabs => _tabs.any((t) => t.isPrivate);
+
   int _idCounter = 0;
   String _newId(String prefix) =>
       '$prefix-${DateTime.now().microsecondsSinceEpoch}-${_idCounter++}';
@@ -48,6 +71,9 @@ class BrowserState extends ChangeNotifier {
     activeContainerId = containers.first.id;
     bookmarks = await storage.loadBookmarks() ?? <Bookmark>[];
     history = await storage.loadHistory() ?? <HistoryEntry>[];
+    adBlocker.setEnabled(await storage.loadAdBlockEnabled() ?? true);
+    // التبويبات ما تتحفظش أصلاً: كل تشغيل يبدا بتبويبات عادية
+    // جديدة — والتبويبات الخاصة مستثناة صراحة من أي استرجاع.
     // كل حاوية لازم يكون عندها تبويب واحد على الأقل.
     for (final container in containers) {
       if (tabsOfContainer(container.id).isEmpty) {
@@ -137,9 +163,19 @@ class BrowserState extends ChangeNotifier {
     );
   }
 
-  BrowserTab newTab({String? containerId, String url = BrowserTab.homeUrl}) {
+  BrowserTab newTab({
+    String? containerId,
+    String url = BrowserTab.homeUrl,
+    bool isPrivate = false,
+  }) {
     final cid = containerId ?? activeContainerId;
-    final tab = BrowserTab(id: _newId('tab'), containerId: cid, url: url);
+    final tab = BrowserTab(
+      id: _newId('tab'),
+      containerId: cid,
+      url: url,
+      title: isPrivate ? 'تبويب خاص' : 'تبويب جديد',
+      isPrivate: isPrivate,
+    );
     _tabs.add(tab);
     _activeTabIdByContainer[cid] = tab.id;
     notifyListeners();
@@ -256,7 +292,9 @@ class BrowserState extends ChangeNotifier {
       .where((h) => h.containerId == containerId)
       .toList();
 
-  void addHistory(String title, String url) {
+  void addHistory(String title, String url, {bool isPrivate = false}) {
+    // التبويب الخاص ما يسجّلش والو في السجل.
+    if (isPrivate) return;
     if (url == BrowserTab.homeUrl) return;
     // ما نكرّرش نفس الرابط ورا بعض.
     if (history.isNotEmpty &&
