@@ -8,6 +8,7 @@ class BrowserTab {
     required this.containerId,
     this.url = homeUrl,
     this.title = 'تبويب جديد',
+    this.isPrivate = false,
   });
 
   /// الصفحة الرئيسية الداخلية للتطبيق.
@@ -17,6 +18,10 @@ class BrowserTab {
   final String containerId;
   String url;
   String title;
+
+  /// تبويب خاص: ما يتسجلش في السجل، وما يترجعش بعد إعادة التشغيل
+  /// (التبويبات أصلاً ما تتحفظش — والخاص منها مستثنى صراحة).
+  final bool isPrivate;
 
   bool get isHome => url == homeUrl;
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/browser_container.dart';
 import '../theme.dart';
+import 'container_pill.dart';
 
 /// شريط الحاويات: رقاقة لكل حاوية (نقطة ملوّنة + الاسم)، زر إضافة، زر إدارة.
 class ContainerBar extends StatelessWidget {
@@ -40,14 +41,11 @@ class ContainerBar extends StatelessWidget {
                   for (final container in containers)
                     Padding(
                       padding: const EdgeInsetsDirectional.only(end: 6),
-                      child: ChoiceChip(
-                        label: Text(container.name),
-                        avatar: CircleAvatar(
-                          backgroundColor: container.color,
-                          radius: 6,
-                        ),
+                      child: ContainerPill(
+                        name: container.name,
+                        color: container.color,
                         selected: container.id == activeContainerId,
-                        onSelected: (_) => onSelect(container.id),
+                        onTap: () => onSelect(container.id),
                       ),
                     ),
                 ],
