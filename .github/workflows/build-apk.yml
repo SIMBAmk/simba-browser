@@ -30,61 +30,23 @@ jobs:
           flutter-version: '3.50.2'
           channel: stable
 
-      # The launcher PNGs are not committed to the repo (binary files), so
-      # generate the SIMBA brand icon (gold circle with an "S" on charcoal)
-      # for every Android density before the build, otherwise aapt fails
-      # on the missing @mipmap/ic_launcher resource.
-      #
-      # NOTE: the runner is Ubuntu 24.04 (Python 3.12), which enforces
-      # PEP 668: plain `pip install` fails with
-      # "error: externally-managed-environment". The
-      # --break-system-packages flag is required for a system-wide install
-      # (this exact failure killed runs #1 and #2 in ~36s).
+      # The launcher PNGs cannot be pushed as binaries through the GitHub
+      # connector, so they are committed as base64 text in
+      # tools/launcher-icons/ (gold circle with an "S" on charcoal, the
+      # SIMBA brand icon, one file per Android density). Just decode them
+      # into place before the build, otherwise aapt fails on the missing
+      # @mipmap/ic_launcher resource. `base64` is part of coreutils and
+      # always present on the runner — no pip, no Pillow, no network,
+      # no fonts needed. (The pip/Pillow generation this replaces died
+      # twice: PEP 668 in runs #1/#2, then a permission error writing to
+      # the system site-packages in run #3.)
       - name: Generate launcher icons
         run: |
-          python3 -m pip install --quiet --break-system-packages pillow
-          python3 - <<'EOF'
-          from PIL import Image, ImageDraw, ImageFont
-
-          GOLD = (245, 166, 35, 255)      # SimbaColors.gold
-          CHARCOAL = (20, 17, 13, 255)    # SimbaColors.background
-          FONT_PATHS = [
-              "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-              "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-          ]
-
-          sizes = {
-              "mdpi": 48,
-              "hdpi": 72,
-              "xhdpi": 96,
-              "xxhdpi": 144,
-              "xxxhdpi": 192,
-          }
-
-          for density, size in sizes.items():
-              img = Image.new("RGBA", (size, size), CHARCOAL)
-              draw = ImageDraw.Draw(img)
-              # Gold circle, ~78% of the icon size, centred.
-              margin = size * 0.11
-              draw.ellipse([margin, margin, size - margin, size - margin], fill=GOLD)
-              # Bold "S" in charcoal, centred in the circle.
-              font = None
-              for path in FONT_PATHS:
-                  try:
-                      font = ImageFont.truetype(path, int(size * 0.52))
-                      break
-                  except OSError:
-                      continue
-              if font is None:
-                  font = ImageFont.load_default()
-              bbox = draw.textbbox((0, 0), "S", font=font)
-              w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
-              draw.text(((size - w) / 2 - bbox[0], (size - h) / 2 - bbox[1]),
-                        "S", font=font, fill=CHARCOAL)
-              out = f"android/app/src/main/res/mipmap-{density}/ic_launcher.png"
-              img.save(out)
-              print(f"wrote {out} ({size}x{size})")
-          EOF
+          for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            mkdir -p "android/app/src/main/res/mipmap-${density}"
+            base64 -d "tools/launcher-icons/mipmap-${density}-ic_launcher.png.b64" > "android/app/src/main/res/mipmap-${density}/ic_launcher.png"
+          done
+          ls -l android/app/src/main/res/mipmap-*/ic_launcher.png
 
       - name: Install dependencies
         run: flutter pub get
@@ -98,3 +60,10 @@ jobs:
         # release build with the debug key, so the APK installs fine for
         # testing without any signing setup.
         run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: simba-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
