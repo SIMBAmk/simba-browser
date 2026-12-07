@@ -1,1 +1,1 @@
-[{"family":"MaterialIcons","fonts":[{"asset":"fonts/MaterialIcons-Regular.otf"}]},{"family":"packages/cupertino_icons/CupertinoIcons","fonts":[{"asset":"packages/cupertino_icons/assets/CupertinoIcons.ttf"}]}]
+[{"family":"MaterialIcons","fonts":[{"asset":"https://cdn.jsdelivr.net/gh/google/material-design-icons@master/font/MaterialIcons-Regular.ttf"}]},{"family":"packages/cupertino_icons/CupertinoIcons","fonts":[{"asset":"https://cdn.jsdelivr.net/gh/flutter/packages@cupertino_icons-v2.0.0/third_party/packages/cupertino_icons/assets/CupertinoIcons.ttf"}]}]
