@@ -10,6 +10,7 @@ class MemoryBrowserStorage implements BrowserStorage {
   List<BrowserContainer>? containers;
   List<Bookmark>? bookmarks;
   List<HistoryEntry>? history;
+  bool? adBlockEnabled;
 
   @override
   Future<List<BrowserContainer>?> loadContainers() async => containers;
@@ -33,6 +34,14 @@ class MemoryBrowserStorage implements BrowserStorage {
   @override
   Future<void> saveHistory(List<HistoryEntry> value) async {
     history = List.of(value);
+  }
+
+  @override
+  Future<bool?> loadAdBlockEnabled() async => adBlockEnabled;
+
+  @override
+  Future<void> saveAdBlockEnabled(bool value) async {
+    adBlockEnabled = value;
   }
 }
 
@@ -128,6 +137,21 @@ void main() {
       expect(after.length, 1);
       expect(after.first.isHome, isTrue);
     });
+
+    test('التنقل في التبويب النشط يبدّل رابطه ويخرجو من الرئيسية', () {
+      // هادا هو مسار _goTo خارج الويب: الرابط يتبدّل في التبويب
+      // نفسه، والتبويب يبقى موجود (في الويب الفرع الآخر يفتح
+      // الرابط في تبويب جديد وما يمسّش التبويب أبداً).
+      expect(state.activeTab!.isHome, isTrue);
+      state.navigateActiveTab('example.com');
+      expect(state.activeTab!.url, 'https://example.com');
+      expect(state.activeTab!.isHome, isFalse);
+      state.navigateActiveTab('كلمات بحث');
+      expect(
+        state.activeTab!.url,
+        'https://www.google.com/search?q=%D9%83%D9%84%D9%85%D8%A7%D8%AA+%D8%A8%D8%AD%D8%AB',
+      );
+    });
   });
 
   group('المفضلة والسجل', () {
@@ -184,6 +208,76 @@ void main() {
       expect(reloaded.containers.last.name, 'حاويتي');
       expect(reloaded.bookmarks.length, 1);
       expect(reloaded.bookmarks.first.url, 'https://example.com');
+    });
+  });
+
+  group('مانع الإعلانات', () {
+    test('مفعّل افتراضياً، والتبديل يتحفظ', () async {
+      expect(state.adBlockEnabled, isTrue);
+      await state.setAdBlockEnabled(false);
+      expect(state.adBlockEnabled, isFalse);
+      // خلي الحفظ يكمل.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final reloaded = BrowserState(storage: storage);
+      await reloaded.load();
+      expect(reloaded.adBlockEnabled, isFalse);
+    });
+
+    test('تنقل إعلانات يتبلوكى والعداد يزيد', () {
+      expect(state.shouldBlockNavigation('https://doubleclick.net/'),
+          isTrue);
+      expect(state.blockedAdsCount, 1);
+      expect(state.shouldBlockNavigation('https://example.com'), isFalse);
+      expect(state.blockedAdsCount, 1);
+    });
+
+    test('المانع مطفي: ما يبلوكي والو', () async {
+      await state.setAdBlockEnabled(false);
+      expect(state.shouldBlockNavigation('https://doubleclick.net/'),
+          isFalse);
+      expect(state.blockedAdsCount, 0);
+    });
+  });
+
+  group('الوضع الخاص', () {
+    test('تبويب خاص: علمو صحيح وعنوانو "تبويب خاص"', () {
+      final tab = state.newTab(isPrivate: true);
+      expect(tab.isPrivate, isTrue);
+      expect(tab.title, 'تبويب خاص');
+      expect(state.hasPrivateTabs, isTrue);
+      expect(state.newTab().isPrivate, isFalse);
+    });
+
+    test('تبويب خاص ما يسجّلش في السجل', () {
+      state.newTab(isPrivate: true);
+      state.addHistory('X', 'https://x.com', isPrivate: true);
+      expect(state.historyOfContainer(state.activeContainerId), isEmpty);
+      // العادي يسجّل.
+      state.addHistory('Y', 'https://y.com');
+      expect(state.historyOfContainer(state.activeContainerId).length, 1);
+    });
+
+    test('تبويب خاص ما يترجعش بعد إعادة التشغيل', () async {
+      state.newTab(isPrivate: true);
+      expect(state.hasPrivateTabs, isTrue);
+
+      final reloaded = BrowserState(storage: storage);
+      await reloaded.load();
+      expect(reloaded.hasPrivateTabs, isFalse);
+      for (final container in reloaded.containers) {
+        expect(
+          reloaded.tabsOfContainer(container.id).every((t) => !t.isPrivate),
+          isTrue,
+        );
+      }
+    });
+
+    test('غلق آخر تبويب خاص يخلي hasPrivateTabs false', () {
+      final tab = state.newTab(isPrivate: true);
+      expect(state.hasPrivateTabs, isTrue);
+      state.closeTab(tab.id);
+      expect(state.hasPrivateTabs, isFalse);
     });
   });
 }
