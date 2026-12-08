@@ -30,6 +30,33 @@ jobs:
           flutter-version: '3.50.2'
           channel: stable
 
+      # Flutter 3.50.2 needs NDK 28.2.13676358 exactly (flutter.ndkVersion),
+      # but the ubuntu-24.04 runner image only ships NDK 27/29/30
+      # (actions/runner-images toolset-2404.json). Without this step the
+      # Flutter Gradle plugin tries to download the ~1 GB NDK itself in the
+      # middle of the build (run #4 died after ~5 min in "Build release
+      # APK"). Installing the exact SDK components up front also makes a
+      # download failure visible in its own step instead of inside the
+      # build. `yes |` accepts the SDK licence non-interactively. The
+      # install is retried once in case of a transient download failure.
+      - name: Install Android SDK components
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          installed=false
+          for attempt in 1 2; do
+            if yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"; then
+              installed=true
+              break
+            fi
+            echo "sdkmanager install failed (attempt $attempt), retrying in 10s..."
+            sleep 10
+          done
+          if [ "$installed" = false ]; then
+            echo "ERROR: could not install Android SDK components after 2 attempts"
+            exit 1
+          fi
+          ls "$SDK_ROOT/ndk/"
+
       # The launcher PNGs cannot be pushed as binaries through the GitHub
       # connector, so they are committed as base64 text in
       # tools/launcher-icons/ (gold circle with an "S" on charcoal, the
