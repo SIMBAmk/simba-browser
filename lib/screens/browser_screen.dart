@@ -966,7 +966,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
           '• تسجيل الدخول (الكوكيز) يتشارك بين الحاويات في أندرويد — '
           'حدود منصة WebView.\n'
           '• بلا تبديل هوية، بلا إخفاء بصمة، بلا تظاهر بجهاز آخر.\n\n'
-          'الإصدار 1.0.6',
+          'الإصدار 1.0.7',
         ),
         actions: [
           TextButton(

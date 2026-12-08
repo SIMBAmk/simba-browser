@@ -1,4 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The INTERNET permission is required for the WebView to load any
+         page. Without it, Android blocks all network loads in the WebView
+         (setBlockNetworkLoads defaults to true) and every first page fails
+         with net::ERR_CACHE_MISS — that is what happened in v1.0.6: the
+         permission was only in the debug/profile manifests, not here. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="SIMBA"
         android:name="${applicationName}"
